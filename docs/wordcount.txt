@@ -1,0 +1,4 @@
+Words (excluding references): 1151
+  prose, headings, captions, method box: 1112
+  diagram labels: 39
+Limit: 1200

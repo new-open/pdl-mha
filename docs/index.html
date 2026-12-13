@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Inside Multi-Head Attention — Which Heads Really Matter?</title>
+<meta name="description" content="An interactive look at what BERT's 144 attention heads attend to, and which of them the model actually needs.">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+<header class="hero">
+  <div class="l-text">
+    <p class="kicker">Interactive article · Transformers</p>
+    <h1>Inside Multi-Head Attention: Which Heads Really Matter?</h1>
+    <p class="dek">BERT has 144 attention heads. We look at what they attend to, switch them off, and measure what breaks.</p>
+    <p class="byline">December 2026 · All figures show measured results.</p>
+  </div>
+</header>
+
+<main>
+<!-- WORDCOUNT-START -->
+<section class="l-text">
+  <h2><span class="num">1</span>Introduction</h2>
+  <p>BERT-base runs 12 attention heads in each of its 12 layers, 144 in total, and each head learns its own rule for deciding which tokens matter. Does the model need all of them? We open a fine-tuned BERT sentiment classifier, look at its heads, switch them off, and ask what this means for cheaper Transformers.</p>
+
+  <h2><span class="num">2</span>Understanding Multi-Head Attention</h2>
+  <p>A single head maps each token representation <span class="math">x<sub>i</sub></span> to a query <span class="math">q<sub>i</sub> = x<sub>i</sub>W<sup>Q</sup></span>, a key <span class="math">k<sub>i</sub> = x<sub>i</sub>W<sup>K</sup></span> and a value <span class="math">v<sub>i</sub> = x<sub>i</sub>W<sup>V</sup></span>. The query of token <span class="math">i</span> is compared with every key, and a softmax turns the scaled scores into weights, <span class="math">α<sub>ij</sub> = softmax<sub>j</sub>(q<sub>i</sub>·k<sub>j</sub> / √d<sub>k</sub>)</span>. The output is the weighted average <span class="math">Σ<sub>j</sub> α<sub>ij</sub> v<sub>j</sub></span>. Each row of the attention matrix sums to one: it is a distribution over where token <span class="math">i</span> looks.</p>
+  <p>Multi-head attention runs <span class="math">h</span> such heads side by side. Each head has its own projections into a smaller subspace (64 dimensions in BERT-base, where <span class="math">d = 768</span> and <span class="math">h = 12</span>). The head outputs are concatenated back to 768 dimensions and mixed by an output projection <span class="math">W<sup>O</sup></span>. Independent parameters let heads specialise, but nothing forces them to.</p>
+</section>
+
+<figure class="interactive l-wide mha-diagram" aria-label="Diagram of multi-head attention">
+  <div class="fig-box">
+    <svg viewBox="0 0 900 200" role="img" aria-label="Tokens are projected to queries, keys and values for each of 12 heads; head outputs are concatenated and passed through the output projection.">
+      <defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0L10,5L0,10z" fill="#9aa0a6"/></marker></defs>
+      <g font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#1d1d1f">
+        <rect x="10" y="70" width="110" height="60" rx="5" fill="#f6f4ef" stroke="#e6e2da"/>
+        <text x="65" y="96" text-anchor="middle">tokens X</text><text x="65" y="113" text-anchor="middle" fill="#5f6368" font-size="10">n × 768</text>
+        <g id="heads">
+          <rect x="190" y="14" width="300" height="46" rx="5" fill="#fff" stroke="#1f5fa8"/>
+          <text x="340" y="34" text-anchor="middle">head 1:  softmax(Q₁K₁ᵀ/√64) V₁</text><text x="340" y="50" text-anchor="middle" fill="#5f6368" font-size="10">own W₁ᵠ, W₁ᴷ, W₁ⱽ  →  n × 64</text>
+          <rect x="190" y="77" width="300" height="46" rx="5" fill="#fff" stroke="#1f5fa8"/>
+          <text x="340" y="97" text-anchor="middle">head 2:  softmax(Q₂K₂ᵀ/√64) V₂</text><text x="340" y="113" text-anchor="middle" fill="#5f6368" font-size="10">own W₂ᵠ, W₂ᴷ, W₂ⱽ  →  n × 64</text>
+          <text x="340" y="146" text-anchor="middle" fill="#9aa0a6">⋮</text>
+          <rect x="190" y="150" width="300" height="40" rx="5" fill="#fff" stroke="#1f5fa8"/>
+          <text x="340" y="175" text-anchor="middle">head 12</text>
+        </g>
+        <path d="M120,100 C150,100 160,37 188,37" fill="none" stroke="#9aa0a6" marker-end="url(#arr)"/>
+        <path d="M120,100 L188,100" fill="none" stroke="#9aa0a6" marker-end="url(#arr)"/>
+        <path d="M120,100 C150,100 160,170 188,170" fill="none" stroke="#9aa0a6" marker-end="url(#arr)"/>
+        <rect x="560" y="70" width="130" height="60" rx="5" fill="#f6f4ef" stroke="#e6e2da"/>
+        <text x="625" y="96" text-anchor="middle">concatenate</text><text x="625" y="113" text-anchor="middle" fill="#5f6368" font-size="10">12 × 64 = 768</text>
+        <path d="M490,37 C525,37 530,100 558,100" fill="none" stroke="#9aa0a6" marker-end="url(#arr)"/>
+        <path d="M490,100 L558,100" fill="none" stroke="#9aa0a6" marker-end="url(#arr)"/>
+        <path d="M490,170 C525,170 530,100 558,100" fill="none" stroke="#9aa0a6" marker-end="url(#arr)"/>
+        <rect x="750" y="70" width="140" height="60" rx="5" fill="#f6f4ef" stroke="#e6e2da"/>
+        <text x="820" y="96" text-anchor="middle">output proj. Wᴼ</text><text x="820" y="113" text-anchor="middle" fill="#5f6368" font-size="10">768 → 768</text>
+        <path d="M690,100 L748,100" fill="none" stroke="#9aa0a6" marker-end="url(#arr)"/>
+      </g>
+    </svg>
+  </div>
+  <figcaption><b>Multi-head attention in one BERT layer.</b> Masking a head in this article means zeroing its 64-dimensional slice before <span class="math">W<sup>O</sup></span>.</figcaption>
+</figure>
+
+<section class="l-text">
+  <h2><span class="num">3</span>What Do Attention Heads Learn?</h2>
+  <p>Clark et al.<span class="cite"><a href="#r1">[1]</a></span> catalogued BERT's attention and found a few recurring shapes. You can find all of them in the explorer below, which shows real attention matrices from <code>textattack/bert-base-uncased-SST-2</code>.</p>
+  <p><b>Positional heads</b> put their weight on a neighbouring token and draw an off-diagonal stripe. In our sentences, layer 3 heads 1 and 10 give about 0.93 of each query's attention to the <em>next</em> token. <b>Special-token heads</b> send queries to <code>[CLS]</code> or <code>[SEP]</code>. Clark et al. read attention to <code>[SEP]</code> as a “no-op” for heads with nothing useful to do. In layers 5–8, most heads put more than half their attention there. <b>Broad heads</b> spread their weight almost evenly and show high entropy. They are most common in layer 1. <b>Syntactic heads</b> link words in grammatical relations, such as a verb and its object. <b>Coreference-like heads</b> link a pronoun to its antecedent. Select the sentence about the director, choose layer 4, open head 11, and click <em>they</em>: 0.95 of its attention lands on <em>actors</em>.</p>
+  <p>The five statistics under each head (previous, next and self attention, <code>[CLS]</code>/<code>[SEP]</code> mass, and normalised entropy) are descriptive. A pronoun link in one sentence suggests a role but does not prove the model relies on it.</p>
+</section>
+
+<figure class="interactive l-wide" id="explorer">
+  <div class="fig-box">
+    <p class="fig-title">Figure 1 · Attention Head Explorer <span class="badge">measured</span></p>
+    <div class="controls">
+      <label class="ctl">Sentence <select id="ex-sentence"></select></label>
+      <label class="ctl">Layer <select id="ex-layer"></select></label>
+      <div class="ctl" style="display:flex;flex-direction:column;gap:4px;color:var(--muted)">Heads displayed <div class="seg" id="ex-k"></div></div>
+      <label class="check"><input type="checkbox" id="ex-avg"> Compare with layer mean</label>
+    </div>
+    <div class="explorer-grid">
+      <div>
+        <p class="panel-sub">Heads in this layer (click to enlarge)</p>
+        <div class="thumbs" id="ex-thumbs"></div>
+        <div id="ex-legend"></div>
+      </div>
+      <div>
+        <div id="ex-big"></div>
+        <div class="stats-row" id="ex-stats"></div>
+        <p class="panel-title" style="margin-top:16px">Where does the selected query token look?</p>
+        <div id="ex-conn"></div>
+        <p class="panel-sub" id="ex-pred"></p>
+      </div>
+    </div>
+  </div>
+  <figcaption><b>Real attention weights</b> (eval mode, eager attention, actual WordPiece tokens). Click a row or token to change the query, and hover for exact weights. Showing 1, 2, 4 or 8 heads only hides some of the 12 heads each layer already has; the model is unchanged.</figcaption>
+</figure>
+
+<section class="l-text">
+  <h2><span class="num">4</span>Are All Heads Necessary?</h2>
+  <p>If heads specialise, are some of them dispensable? Voita et al.<span class="cite"><a href="#r2">[2]</a></span> pruned a translation Transformer with learned gates. Specialised positional, syntactic and rare-word heads survived to the end, and removing 38 of 48 encoder heads cost only 0.15 BLEU. Michel et al.<span class="cite"><a href="#r3">[3]</a></span> masked heads of trained models at test time and found that a large share could go without much harm. Some layers could even be reduced to a single head. The question is which heads are redundant.</p>
+
+  <h2><span class="num">5</span>Interactive Head Pruning</h2>
+<p>How do we decide which heads to drop? We follow Michel et al. and score each head by how sensitive the loss is to a gate on that head, measured on 436 calibration sentences. We then mask heads in four orders and measure accuracy on 436 <em>different</em> sentences: random, least important first, most important first, and highest <code>[CLS]</code>/<code>[SEP]</code> attention first. Drag the slider and click any cell to inspect a head.</p>
+</section>
+
+<figure class="interactive l-wide" id="lab">
+  <div class="fig-box">
+    <p class="fig-title">Figure 2 · Head Pruning Lab <span class="badge">measured</span></p>
+    <div class="controls">
+      <label class="ctl">Strategy <select id="lab-strategy"></select></label>
+      <label class="ctl" id="lab-seed-wrap">Random seed <select id="lab-seed"></select></label>
+      <label class="ctl">Heads masked: <b id="lab-ratio-val" style="color:var(--ink)"></b><input type="range" id="lab-ratio" min="0" step="1"></label>
+      <div class="ctl" style="display:flex;flex-direction:column;gap:4px;color:var(--muted)">Curve metric <div class="seg" id="lab-metric"></div></div>
+    </div>
+    <div class="readout" id="lab-readout"></div>
+    <div class="lab-grid">
+      <div>
+        <p class="panel-sub">Layer × head matrix. Shade = gradient importance (darker = more important); ✕ = masked.</p>
+        <div class="matrix-wrap" id="lab-matrix"></div>
+      </div>
+      <div>
+        <div id="lab-curves"></div>
+        <p class="panel-sub" id="lab-random-note"></p>
+      </div>
+    </div>
+    <div class="inspect">
+      <div class="controls" style="border:0;padding:0;margin-bottom:8px"><label class="ctl">Attention map for <select id="lab-ex"></select></label></div>
+      <div id="lab-inspect"></div>
+    </div>
+  </div>
+  <figcaption><b>Functional masking, not structural pruning.</b> Masked heads are zeroed, but their weights stay in the model, so this measures accuracy, not speed or size. Importance is estimated on calibration sentences, and accuracy is measured on held-out sentences.</figcaption>
+</figure>
+
+<section class="l-text">
+<p>The ranking matters a lot. The unmasked model scores <span data-num="base-acc">92.0%</span>. With the least important heads masked first, accuracy is still <span data-num="least@50">91.7%</span> at 50% and <span data-num="least@90">77.5%</span> at 90%. Masking the most important heads first drops it to <span data-num="most@50">69.5%</span> at 50%. Masking high-<code>[CLS]</code>/<code>[SEP]</code> heads first does better than random but worse than the importance ranking. Across all 144 heads, the correlation between attention to <code>[CLS]</code>/<code>[SEP]</code> and importance is ρ = <span data-num="rho">−0.06</span>, so in this model that attention pattern alone does not predict which heads matter.</p>
+</section>
+
+<figure class="interactive l-wide" id="scatter">
+  <div class="fig-box">
+    <p class="fig-title">Figure 3 · Attention pattern vs. importance <span class="badge">measured</span></p>
+    <div class="lab-grid">
+      <div><div id="sc-plot"></div><p class="panel-sub">Spearman ρ = <b id="sc-rho"></b> (144 heads)</p></div>
+      <div>
+        <div class="controls" style="border:0;padding:0;margin-bottom:8px"><label class="ctl">Attention map for <select id="sc-ex"></select></label></div>
+        <div id="sc-inspect"></div>
+      </div>
+    </div>
+  </div>
+  <figcaption><b>Each point is one head.</b> The x-axis shows how much attention a head sends to <code>[CLS]</code>/<code>[SEP]</code>, and the y-axis shows its gradient importance. Click a point to inspect the head.</figcaption>
+</figure>
+
+<section class="l-text">
+  <h2><span class="num">6</span>Towards Efficient Transformers</h2>
+  <p>Head-level differences matter most in long-context language models, where every head stores its own key–value cache. Wu et al.<span class="cite"><a href="#r4">[4]</a></span> found that fewer than 5% of heads are <em>retrieval heads</em> that copy facts from far back in the context. Removing them causes retrieval failures and hallucination. DuoAttention<span class="cite"><a href="#r5">[5]</a></span> builds on this split. Retrieval heads keep a full cache, while “streaming” heads keep only sink and recent tokens, which cuts memory by up to 2.55× for multi-head attention models. Sok et al.<span class="cite"><a href="#r6">[6]</a></span> report that heads with strong attention to the beginning-of-sequence token are largely redundant and can be pruned. BERT's <code>[CLS]</code>/<code>[SEP]</code> are not a decoder BOS sink, so Figure 3 is an analogy, not a replication.</p>
+
+  <h2><span class="num">7</span>Conclusion</h2>
+<p>Heads do specialise, but what a head looks at is a weak guide to whether the model needs it. Measuring each head's effect on the loss finds a redundant half of BERT's heads that we can mask almost for free. Recent long-context work turns this kind of head-level difference into real memory and speed savings.</p>
+</section>
+<!-- WORDCOUNT-END -->
+
+<footer class="l-text">
+  <h2 style="margin-top:0;font-size:1.1rem">References</h2>
+  <ol class="refs">
+    <li id="r1">Clark, K., Khandelwal, U., Levy, O., &amp; Manning, C. D. (2019). What Does BERT Look at? An Analysis of BERT's Attention. <i>BlackboxNLP@ACL</i>. <a href="https://aclanthology.org/W19-4828/">aclanthology.org/W19-4828</a></li>
+    <li id="r2">Voita, E., Talbot, D., Moiseev, F., Sennrich, R., &amp; Titov, I. (2019). Analyzing Multi-Head Self-Attention: Specialized Heads Do the Heavy Lifting, the Rest Can Be Pruned. <i>ACL</i>. <a href="https://aclanthology.org/P19-1580/">aclanthology.org/P19-1580</a></li>
+    <li id="r3">Michel, P., Levy, O., &amp; Neubig, G. (2019). Are Sixteen Heads Really Better than One? <i>NeurIPS</i>. <a href="https://arxiv.org/abs/1905.10650">arXiv:1905.10650</a></li>
+    <li id="r4">Wu, W., Wang, Y., Xiao, G., Peng, H., &amp; Fu, Y. (2024). Retrieval Head Mechanistically Explains Long-Context Factuality. <i>arXiv preprint</i>. <a href="https://arxiv.org/abs/2404.15574">arXiv:2404.15574</a></li>
+    <li id="r5">Xiao, G., Tang, J., Zuo, J., Guo, J., Yang, S., Tang, H., Fu, Y., &amp; Han, S. (2024). DuoAttention: Efficient Long-Context LLM Inference with Retrieval and Streaming Heads. <i>arXiv preprint</i>. <a href="https://arxiv.org/abs/2410.10819">arXiv:2410.10819</a></li>
+    <li id="r6">Sok, J., Yeom, J., Park, S., Park, J., &amp; Kim, T. (2026). Garbage Attention in Large Language Models: BOS Sink Heads and Sink-aware Pruning. <i>EMNLP</i>. <a href="https://aclanthology.org/2026.emnlp-main.400/">aclanthology.org/2026.emnlp-main.400</a></li>
+  </ol>
+  <details class="method">
+    <summary>Method and limitations</summary>
+    <p>Model <code>textattack/bert-base-uncased-SST-2</code>, CPU, eval mode, eager attention. SST-2 validation split into 436 calibration and 436 evaluation sentences (seed 0). Random masking uses 3 seeds. See the README for full settings and limitations.</p>
+  </details>
+</footer>
+</main>
+
+<script src="js/app.js"></script>
+</body>
+</html>
